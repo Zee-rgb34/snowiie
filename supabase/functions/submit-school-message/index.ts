@@ -7,30 +7,38 @@ const securityHeaders = {
   "X-Content-Type-Options": "nosniff",
 };
 
-function isAllowedOrigin(origin: string) {
-  const configuredOrigin = Deno.env.get("ALLOWED_ORIGIN")?.replace(/\/+$/, "");
+function getAllowedOrigins() {
+  const configuredOrigins =
+    Deno.env.get("ALLOWED_ORIGINS") ?? Deno.env.get("ALLOWED_ORIGIN") ?? "";
 
-  if (!configuredOrigin) return false;
-  try {
-    const url = new URL(configuredOrigin);
-    const isLocalDevelopment =
-      url.protocol === "http:" &&
-      ["localhost", "127.0.0.1"].includes(url.hostname);
+  return configuredOrigins
+    .split(",")
+    .map((value) => value.trim().replace(/\/+$/, ""))
+    .filter((value) => {
+      try {
+        const url = new URL(value);
+        const isLocalDevelopment =
+          url.protocol === "http:" &&
+          ["localhost", "127.0.0.1"].includes(url.hostname);
 
-    return (
-      url.origin === configuredOrigin &&
-      origin === configuredOrigin &&
-      (url.protocol === "https:" || isLocalDevelopment)
-    );
-  } catch {
-    return false;
-  }
+        return (
+          url.origin === value &&
+          (url.protocol === "https:" || isLocalDevelopment)
+        );
+      } catch {
+        return false;
+      }
+    });
 }
 
-function responseHeaders(origin: string | null) {
+function isAllowedOrigin(origin: string, allowedOrigins: string[]) {
+  return allowedOrigins.includes(origin);
+}
+
+function responseHeaders(origin: string | null, allowedOrigins: string[]) {
   const headers = new Headers(securityHeaders);
 
-  if (origin && isAllowedOrigin(origin)) {
+  if (origin && isAllowedOrigin(origin, allowedOrigins)) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set(
       "Access-Control-Allow-Headers",
@@ -91,7 +99,11 @@ async function readJsonBody(request: Request) {
   return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 }
 
-async function sendEmail(subject: string, text: string) {
+async function sendEmail(
+  subject: string,
+  text: string,
+  templateParams: Record<string, string> = {}
+) {
   const serviceId = Deno.env.get("EMAILJS_SERVICE_ID");
   const templateId = Deno.env.get("EMAILJS_TEMPLATE_ID");
   const publicKey = Deno.env.get("EMAILJS_PUBLIC_KEY");
@@ -115,12 +127,20 @@ async function sendEmail(subject: string, text: string) {
         subject,
         message: text,
         to_email: inbox,
+        ...templateParams,
       },
     }),
   });
 
   if (!response.ok) {
-    console.error("Email provider rejected a school website notification.");
+    const providerDetail = (await response.text())
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
+      .replace(/(accessToken|user_id|publicKey|privateKey|api[_ -]?key)["'\s:=]+[^\s,"'}]+/gi, "$1=[redacted]")
+      .slice(0, 500);
+    console.error("Email provider rejected a school website notification.", {
+      status: response.status,
+      detail: providerDetail,
+    });
     throw new Error("The school could not be notified by email.");
   }
 }
@@ -171,18 +191,18 @@ async function withinSubmissionLimit(request: Request) {
 
 Deno.serve(async (request) => {
   const origin = request.headers.get("origin");
-  const headers = responseHeaders(origin);
+  const allowedOrigins = getAllowedOrigins();
+  const headers = responseHeaders(origin, allowedOrigins);
   const respond = (status: number, body: Record<string, unknown>) =>
     createResponse(status, body, headers);
-  const allowedOrigin = Deno.env.get("ALLOWED_ORIGIN")?.replace(/\/+$/, "");
 
-  if (!allowedOrigin) {
+  if (allowedOrigins.length === 0) {
     return respond(503, {
       error: "The website submission service is not configured.",
     });
   }
 
-  if (!origin || !isAllowedOrigin(origin)) {
+  if (!origin || !isAllowedOrigin(origin, allowedOrigins)) {
     return respond(403, { error: "This website origin is not allowed." });
   }
 
@@ -248,7 +268,13 @@ Deno.serve(async (request) => {
 
       await sendEmail(
         `Website enquiry: ${topic}`,
-        `Name: ${name}\nEmail: ${email}\nTopic: ${topic}\n\n${message}`
+        `Name: ${name}\nEmail: ${email}\nTopic: ${topic}\n\n${message}`,
+        {
+          name,
+          emailaddress: email,
+          topic,
+          howcanwehelp: message,
+        }
       );
       return respond(200, { ok: true });
     } catch (error) {

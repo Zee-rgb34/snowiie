@@ -43,11 +43,13 @@ an email campaign sender and self-service unsubscribe link are not included.
    public testimonial read policy.
 2. Apply the SQL migrations with the Supabase CLI:
    `supabase db push`.
-3. Set the Edge Function secrets `ALLOWED_ORIGIN`, `SUPABASE_URL`,
+3. Set the Edge Function secrets `ALLOWED_ORIGINS`, `SUPABASE_URL`,
    `SUPABASE_SERVICE_ROLE_KEY`, `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`,
-   `EMAILJS_PUBLIC_KEY`, and `EMAILJS_PRIVATE_KEY`. Set `ALLOWED_ORIGIN` to the
-   exact HTTPS website origin, without a path. Local development can use an
-   explicit `http://localhost:5173` origin.
+   `EMAILJS_PUBLIC_KEY`, and `EMAILJS_PRIVATE_KEY`. Set `ALLOWED_ORIGINS` to a
+   comma-separated list of exact origins without paths or trailing slashes,
+   for example `https://www.example.com,https://example.net,http://localhost:5173`.
+   HTTPS is required except for localhost development. The older singular
+   `ALLOWED_ORIGIN` secret remains supported when `ALLOWED_ORIGINS` is unset.
 4. Deploy the function with:
    `supabase functions deploy submit-school-message`.
 
